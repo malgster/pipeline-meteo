@@ -224,17 +224,3 @@ tests/               tests pytest
 
 L'échantillon se régénère avec `docker compose run --rm -v ./data/sample:/app/data/sample batch python -m pipeline.batch --refresh-sample`.
 
-## Répartition du travail
-
-*À compléter par le binôme.*
-
-| Membre | Contributions |
-|---|---|
-| Membre 1 | |
-| Membre 2 | |
-
-## Utilisation des outils d'IA
-
-*À compléter et ajuster par le binôme.* Le squelette du projet (code, configuration Docker et
-première version de ce README) a été produit avec un assistant IA (Claude Code), à partir du sujet.
-Le binôme l'a ensuite relu, testé et modifié : préciser ici ce que chacun a vérifié, corrigé ou ajouté.
