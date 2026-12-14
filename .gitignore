@@ -1,0 +1,11 @@
+# Secrets : seul .env.example est versionné
+.env
+
+# Couche brute produite à l'exécution (l'échantillon data/sample est versionné)
+data/raw/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/

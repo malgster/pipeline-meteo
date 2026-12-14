@@ -1,0 +1,125 @@
+name: pipeline-meteo
+
+# Variables communes aux services Python. Les valeurs viennent du fichier .env (voir .env.example).
+x-app-environment: &app-environment
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  KAFKA_TOPIC_MEASURES: ${KAFKA_TOPIC_MEASURES:-meteo.measures}
+  KAFKA_TOPIC_REJECTS: ${KAFKA_TOPIC_REJECTS:-meteo.rejects}
+  KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-3}
+  KAFKA_CONSUMER_GROUP: ${KAFKA_CONSUMER_GROUP:-meteo-consumer}
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: ${POSTGRES_DB:-meteo}
+  POSTGRES_USER: ${POSTGRES_USER:-meteo}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copiez .env.example en .env et renseignez POSTGRES_PASSWORD}
+  REDIS_HOST: redis
+  HISTORY_DAYS: ${HISTORY_DAYS:-35}
+  SIMULATION: ${SIMULATION:-true}
+  POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-900}
+  SIM_INTERVAL_SECONDS: ${SIM_INTERVAL_SECONDS:-2}
+  SIM_INVALID_EVERY: ${SIM_INVALID_EVERY:-25}
+  HTTP_TIMEOUT_SECONDS: ${HTTP_TIMEOUT_SECONDS:-10}
+  HTTP_MAX_RETRIES: ${HTTP_MAX_RETRIES:-5}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
+  kafka:
+    image: apache/kafka:3.8.1
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 15s
+      retries: 12
+      start_period: 20s
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-meteo}
+      POSTGRES_USER: ${POSTGRES_USER:-meteo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copiez .env.example en .env et renseignez POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Chargement par lots : tourne une fois au démarrage, puis s'arrête.
+  batch:
+    build: .
+    command: ["python", "-m", "pipeline.batch"]
+    environment: *app-environment
+    volumes:
+      - raw_data:/app/data/raw
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  producer:
+    build: .
+    command: ["python", "-m", "pipeline.producer"]
+    environment: *app-environment
+    volumes:
+      - raw_data:/app/data/raw
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+      batch:
+        condition: service_completed_successfully
+
+  consumer:
+    build: .
+    command: ["python", "-m", "pipeline.consumer"]
+    environment: *app-environment
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      batch:
+        condition: service_completed_successfully
+
+  dashboard:
+    build: .
+    command: ["streamlit", "run", "pipeline/dashboard.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+    environment: *app-environment
+    ports:
+      - "8501:8501"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  raw_data:
